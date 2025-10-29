@@ -1,0 +1,70 @@
+version: "3.3"
+
+services:
+  # Moodle Application
+  moodleapp:
+    build: .
+    image: moodleapp:with-newrelic
+    ports:
+      - "8080:80"
+    environment:
+      NEW_RELIC_LICENSE_KEY: ${NEW_RELIC_LICENSE_KEY}
+      NEW_RELIC_APP_NAME: Moodle-LMS
+    depends_on:
+      - moodledb
+    volumes:
+      - moodledata:/var/www/moodledata
+    networks:
+      - moodlenet
+    restart: unless-stopped
+
+  # MySQL Database
+  moodledb:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - clouddbdata:/var/lib/mysql
+    restart: unless-stopped
+    networks:
+      - moodlenet
+
+  # phpMyAdmin
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin:latest
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    environment:
+      PMA_HOST: moodledb
+      PMA_PORT: "3306"
+      PMA_USER: ${MYSQL_USER}
+      PMA_PASSWORD: ${MYSQL_PASSWORD}
+    depends_on:
+      - moodledb
+    networks:
+      - moodlenet
+
+  # New Relic Infrastructure Agent (monitors all containers + host)
+  newrelic-infra:
+    image: newrelic/infrastructure:latest
+    container_name: newrelic-infra
+    privileged: true
+    pid: host
+    network_mode: host
+    volumes:
+      - "/:/host:ro"
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - ./newrelic-infra.yml:/etc/newrelic-infra.yml:ro
+    restart: unless-stopped
+
+volumes:
+  clouddbdata:
+  moodledata:
+
+networks:
+  moodlenet:
+    driver: bridge

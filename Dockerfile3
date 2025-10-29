@@ -1,0 +1,152 @@
+# ===========================================================
+# Stage 1: Build Moodle with PHP 8.3 and Apache
+# ===========================================================
+FROM php:8.3-apache AS moodle
+
+# Install system dependencies
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends unzip git curl libzip-dev \
+    libjpeg-dev libpng-dev libfreetype6-dev libicu-dev libxml2-dev procps && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Install PHP extensions
+RUN docker-php-ext-configure gd --with-freetype --with-jpeg && \
+    docker-php-ext-install mysqli zip gd intl soap exif && \
+    docker-php-ext-enable mysqli zip gd intl soap exif
+
+# Clone Moodle and set up version
+RUN git clone git://git.moodle.org/moodle.git /tmp/moodle && \
+    cd /tmp/moodle && \
+    git fetch origin && \
+    git checkout MOODLE_405_STABLE && \
+    cp -rf . /var/www/html && \
+    rm -rf /tmp/moodle
+
+# Set PHP configurations for Moodle
+RUN echo "max_input_vars=5000" >> /usr/local/etc/php/conf.d/moodle.ini && \
+    echo "opcache.enable=1" >> /usr/local/etc/php/conf.d/moodle.ini
+
+# Create moodledata directory
+RUN mkdir -p /var/www/moodledata
+
+# Set working directory
+WORKDIR /var/www/html
+
+# Fix permissions
+RUN chown -R www-data:www-data /var/www && chmod -R 755 /var/www
+
+# Expose web port
+EXPOSE 80
+
+
+# ===========================================================
+# Stage 2: Add New Relic Infrastructure Agent
+# ===========================================================
+FROM newrelic/infrastructure:latest AS newrelic
+
+
+# ===========================================================
+# Stage 3: Combine Moodle + New Relic agent
+# ===========================================================
+FROM php:8.3-apache
+
+# Copy Moodle build
+COPY --from=moodle /var/www /var/www
+COPY --from=moodle /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
+
+# Copy New Relic infrastructure agent from stage 2
+COPY --from=newrelic / /newrelic
+ADD newrelic-infra.yml /etc/newrelic-infra.yml
+
+# Ensure agent binary is available
+ENV PATH="/newrelic/usr/bin:${PATH}"
+
+# Environment variables
+ENV NEW_RELIC_LICENSE_KEY=${NEW_RELIC_LICENSE_KEY}
+ENV NEW_RELIC_APP_NAME="Moodle-LMS"
+
+# Start both New Relic infrastructure agent and Apache
+CMD /newrelic/usr/bin/newrelic-infra-service & apache2-foreground
+
+
+
+
+
+
+
+# # ===========================================================
+# # Stage 1: Build Moodle with PHP 8.3 and Apache
+# # ===========================================================
+# FROM php:8.3-apache AS moodle
+
+# # Install system dependencies
+# RUN apt-get update && \
+#     apt-get install -y --no-install-recommends unzip git curl libzip-dev \
+#     libjpeg-dev libpng-dev libfreetype6-dev libicu-dev libxml2-dev procps && \
+#     apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# # Install PHP extensions
+# RUN docker-php-ext-configure gd --with-freetype --with-jpeg && \
+#     docker-php-ext-install mysqli zip gd intl soap exif && \
+#     docker-php-ext-enable mysqli zip gd intl soap exif
+
+# # Clone Moodle and checkout stable branch
+# RUN git clone git://git.moodle.org/moodle.git /tmp/moodle && \
+#     cd /tmp/moodle && \
+#     git fetch origin && \
+#     git checkout MOODLE_405_STABLE && \
+#     cp -rf . /var/www/html && \
+#     rm -rf /tmp/moodle
+
+# # PHP configs
+# RUN echo "max_input_vars=5000" >> /usr/local/etc/php/conf.d/moodle.ini && \
+#     echo "opcache.enable=1" >> /usr/local/etc/php/conf.d/moodle.ini
+
+# # Create moodledata directory
+# RUN mkdir -p /var/www/moodledata
+
+# # Working directory
+# WORKDIR /var/www/html
+
+# # Permissions
+# RUN chown -R www-data:www-data /var/www && chmod -R 755 /var/www
+
+# # ===========================================================
+# # Stage 2: Add New Relic Infrastructure Agent
+# # ===========================================================
+# FROM newrelic/infrastructure:latest AS newrelic
+
+# # ===========================================================
+# # Stage 3: Combine Moodle + New Relic Infra + PHP APM
+# # ===========================================================
+# FROM php:8.3-apache
+
+# # --- Copy Moodle build ---
+# COPY --from=moodle /var/www /var/www
+# COPY --from=moodle /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
+
+# # --- Copy New Relic Infrastructure agent ---
+# COPY --from=newrelic / /newrelic
+# ADD newrelic-infra.yml /etc/newrelic-infra.yml
+
+# # --- Install New Relic PHP APM agent ---
+# RUN curl -Ls https://download.newrelic.com/php_agent/archive/10.16.0.0/newrelic-php5-10.16.0.0-linux.tar.gz \
+#     | tar -C /tmp -zx && \
+#     cd /tmp/newrelic-php5-* && \
+#     NR_INSTALL_USE_CP_NOT_LN=1 NR_INSTALL_SILENT=1 ./newrelic-install install && \
+#     rm -rf /tmp/newrelic-php5-*
+
+# # --- Configure New Relic APM ---
+# ENV NEW_RELIC_LICENSE_KEY=${NEW_RELIC_LICENSE_KEY}
+# ENV NEW_RELIC_APP_NAME="Moodle-LMS"
+# RUN echo "newrelic.enabled=true" >> /usr/local/etc/php/conf.d/newrelic.ini && \
+#     echo "newrelic.license=${NEW_RELIC_LICENSE_KEY}" >> /usr/local/etc/php/conf.d/newrelic.ini && \
+#     echo "newrelic.appname=${NEW_RELIC_APP_NAME}" >> /usr/local/etc/php/conf.d/newrelic.ini && \
+#     echo "newrelic.daemon.logfile=/var/log/newrelic/php_agent.log" >> /usr/local/etc/php/conf.d/newrelic.ini
+
+# # --- Expose PATH and ports ---
+# ENV PATH="/newrelic/usr/bin:${PATH}"
+# EXPOSE 80
+
+# # --- Start both agents + Apache ---
+# CMD /newrelic/usr/bin/newrelic-infra-service & apache2-foreground
